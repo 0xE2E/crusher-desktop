@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Private research artifacts (never publish)
+tools/
+captures/
+docs/
+jadx_out/
+vendor/
+libapp_strings.txt
+product-manifest.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

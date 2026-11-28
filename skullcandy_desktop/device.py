@@ -8,13 +8,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import subprocess
+import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
 from bleak import BleakClient
 
 log = logging.getLogger(__name__)
+
+PIN_FILE = Path(__file__).resolve().parent.parent / "device_address.txt"
 
 CHR_WRITE = "00001101-d102-11e1-9b23-00025b00a5a5"    # write (request)
 CHR_NOTIFY = "00001102-d102-11e1-9b23-00025b00a5a5"   # notify (responses/events)
@@ -38,6 +44,141 @@ PRESET_GET = bytes([0x00, 0x0A, 0x02, 0x94])
 
 def preset_set_frame(index: int) -> bytes:
     return bytes([0x00, 0x0A, 0x02, 0x14, index & 0xFF])
+
+
+# ---------------------------------------------------------------- address ---
+
+
+def read_pin() -> str:
+    """Last remembered address (written after a successful connect)."""
+    try:
+        return PIN_FILE.read_text().strip()
+    except OSError:
+        return ""
+
+
+def write_pin(address: str) -> None:
+    try:
+        PIN_FILE.write_text(address)
+    except OSError as exc:
+        log.info("could not remember address: %s", exc)
+
+
+_NAME_RE = re.compile(r"skullcandy|crusher", re.IGNORECASE)
+
+# The Airoha/Bragi control service used by these headphones (from the
+# characteristic prefixes below). Anything advertising it is a strong match.
+_SERVICE_PREFIX = "0000110x-d102-11e1-9b23"
+
+
+async def scan_candidates(timeout: float = 8.0) -> list[str]:
+    """Bluetooth devices in the air that look like supported headphones."""
+    from bleak import BleakScanner
+
+    found = await BleakScanner.discover(timeout=timeout, return_adv=True)
+    scored: list[tuple[int, str]] = []
+    for addr, (dev, adv) in found.items():
+        name = dev.name or adv.local_name or ""
+        uuids = {u.lower() for u in (adv.service_uuids or [])}
+        if any(u.startswith(_SERVICE_PREFIX) for u in uuids):
+            score = 2
+        elif _NAME_RE.search(name):
+            score = 1
+        else:
+            continue
+        scored.append((-score, addr.replace("-", ":").upper()))  # sort best first
+    return [addr for _, addr in sorted(scored)]
+
+
+def paired_candidates() -> list[str]:
+    """Addresses of already-paired headphones from the OS pairing table."""
+    addresses: list[str] = []
+    if sys.platform == "win32":
+        try:
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "Get-PnpDevice -Class Bluetooth | "
+                 "Select-Object -ExpandProperty InstanceId"],
+                capture_output=True, text=True, timeout=20, check=False,
+            ).stdout
+            for match in re.finditer(r"DEV_([0-9A-Fa-f]{12})", out):
+                hex_mac = match.group(1).upper()
+                addresses.append(":".join(hex_mac[i:i + 2] for i in range(0, 12, 2)))
+        except Exception as exc:
+            log.info("paired-device lookup failed: %s", exc)
+    return addresses
+
+
+def paired_by_name() -> str:
+    """Address of a Windows-paired device whose name contains 'Crusher Evo', if any."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-PnpDevice -Class Bluetooth | Where-Object FriendlyName -match 'Crusher Evo' | "
+             "Select-Object -ExpandProperty InstanceId"],
+            capture_output=True, text=True, timeout=20, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+    except Exception as exc:
+        log.info("paired-name lookup failed: %s", exc)
+        return ""
+    match = re.search(r"DEV_([0-9A-Fa-f]{12})", out)
+    if not match:
+        return ""
+    hex_mac = match.group(1).upper()
+    return ":".join(hex_mac[i:i + 2] for i in range(0, 12, 2))
+
+
+async def _probe(addr: str) -> bool:
+    """True if this address exposes the control characteristics."""
+    try:
+        async with BleakClient(addr, timeout=15.0) as client:
+            for service in client.services:
+                for char in service.characteristics:
+                    if char.uuid and char.uuid.lower().startswith("0000110"):
+                        return True
+            return False
+    except Exception as exc:
+        log.info("probe %s failed: %r", addr, exc)
+        return False
+
+
+async def resolve_address(cli_address: Optional[str]) -> str:
+    """Find the headphones' address: CLI arg -> pin file -> scan -> paired."""
+    if cli_address:
+        return cli_address.upper().replace("-", ":")
+
+    pinned = read_pin()
+    if pinned:
+        log.info("using remembered address %s", pinned)
+        return pinned
+
+    named = paired_by_name()
+    if named:
+        log.info("using paired headset %s", named)
+        return named
+
+    log.info("no address remembered; looking for the headphones ...")
+    candidates = []
+    try:
+        candidates += await scan_candidates()
+    except Exception as exc:
+        log.info("scan failed: %s", exc)
+    for addr in paired_candidates():
+        if addr not in candidates:
+            candidates.append(addr)
+
+    for addr in candidates:
+        log.info("trying %s ...", addr)
+        if await _probe(addr):
+            log.info("found the headphones at %s", addr)
+            return addr
+    raise RuntimeError(
+        "headphones not found. power them on (and/or connect them via your "
+        "OS Bluetooth settings), or pass --address explicitly"
+    )
 
 
 @dataclass
@@ -106,6 +247,7 @@ class Device:
                 await self._announce()
                 self._hb_task = asyncio.create_task(self._heartbeat_loop())
                 self._client.on_disconnect(lambda _c: self._spawn_reconnect())
+                write_pin(self.address)   # remember for next launch
                 break
             except Exception as exc:
                 log.warning("connect failed: %s; retrying in 5 s", exc)

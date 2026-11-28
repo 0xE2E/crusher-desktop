@@ -3,19 +3,19 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "skullcandy-desktop"
-version = "0.1.0"
-description = "Local desktop companion for Skullcandy Crusher headphones: keep-alive heartbeat, listening modes, battery and device info."
+name = "evo-companion"
+version = "0.2.0"
+description = "Unofficial Windows companion for the Crusher Evo headset: per-mode 5-band parametric EQ, a custom 4th mode, and an audio keep-alive that stops the start of playback being clipped."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
-authors = [{ name = "Skullcandy Desktop Companion contributors" }]
-keywords = ["skullcandy", "crusher", "bluetooth", "keep-alive", "desktop", "companion"]
+license = { text = "PolyForm-Noncommercial-1.0.0" }
+authors = [{ name = "0xE2E" }]
+keywords = ["crusher evo", "headphones", "bluetooth", "equalizer", "gaia", "keep-alive", "companion"]
 classifiers = [
   "Development Status :: 4 - Beta",
-  "Environment :: Web Environment",
+  "Environment :: Win32 (MS Windows)",
   "Intended Audience :: End Users/Desktop",
-  "License :: OSI Approved :: MIT License",
+  "License :: Free for non-commercial use",
   "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
@@ -24,16 +24,16 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
   "Topic :: Multimedia :: Sound/Audio",
 ]
-dependencies = ["bleak>=0.21,<0.24"]
+dependencies = ["bleak>=0.22,<0.24", "pywebview>=5", "pystray>=0.19", "pillow", "sounddevice>=0.4", "numpy"]
 
 [project.urls]
 Homepage = "https://github.com/0xE2E/crusher-desktop"
 
 [project.scripts]
-skullcandy-desktop = "skullcandy_desktop.__main__:run"
+evo-companion = "skullcandy_desktop.app:main"
 
 [tool.setuptools.packages.find]
 include = ["skullcandy_desktop*"]
 
 [tool.setuptools.package-data]
-skullcandy_desktop = ["../web/*"]
+skullcandy_desktop = ["../ui/*"]

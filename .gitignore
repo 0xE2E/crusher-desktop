@@ -7,6 +7,9 @@ dist/
 .venv/
 venv/
 
+# Local device pin (your headphones' Bluetooth address - never published)
+device_address.txt
+
 # Private research artifacts (never publish)
 tools/
 captures/
